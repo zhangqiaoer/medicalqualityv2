@@ -49,6 +49,61 @@ MCP 默认通过 stdio 提供 `diagnosis_qc`、`surgery_qc` 与 `medication_qc`�
 
 也可运行 `MCP_TRANSPORT=streamable-http bash scripts/run_mcp.sh`，默认回环端口 `8012`，路径 `/mcp`。具体客户端配置参见 [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk/tree/v1.x)。
 
+## HTTP 接口详细说明
+
+| 方法 | 路径 | 功能 |
+|---|---|---|
+| GET | /health | 检查服务是否可达 |
+| POST | /qc/diagnosis | 评价诊断依据及确定程度 |
+| POST | /qc/surgery | 评价手术或操作的适应证及冲突 |
+| POST | /qc/medication | 逐条评价用药依据、用法和患者相关风险 |
+
+三个质控接口接收 application/json，质控类型由调用路径决定。启动后可在 /docs 查看交互式文档。
+
+### 请求参数
+
+| 参数 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| rule.rule_id | string | 是 | 规则编号 |
+| rule.description | string | 是 | 评价范围与判定要求 |
+| documents | array | 是 | 当前规则关联的文书 |
+| documents[].document_id | string | 是 | 请求内唯一的文书编号 |
+| documents[].document_type | string | 是 | 文书类型标识 |
+| documents[].document_time | string 或 null | 否 | ISO 8601 时间。缺失时排在有时间的文书之后 |
+| documents[].content | JSON | 是 | 原始结构化正文 |
+
+### 返回参数
+
+| 字段                              | 类型            | 说明                                                                                           |
+| ------------------------------- | ------------- | -------------------------------------------------------------------------------------------- |
+| `results`                       | array         | 每个质控对象的评价结果，无结果时返回空数组                                                                        |
+| `results[].target`              | string        | 诊断、手术或药品的原始名称                                                                                |
+| `results[].qc_status`           | string        | `supported` 有依据、`contradicted` 存在明确冲突、`insufficient_evidence` 证据不足、`unable_to_assess` 无法可靠评价 |
+| `results[].reason`              | string        | 当前对象的综合评价理由                                                                                  |
+| `results[].suggestion`          | string 或 null | 针对冲突、缺失依据或评价障碍的复核建议，`supported` 时为 `null`                                                    |
+| `results[].missing_information` | string[]      | 影响判断的待核对项，无则返回空数组                                                                            |
+| `results[].target_sources`      | array         | 对象名称的原文出处，每项包含 `document_id`、`path`、`quote`                                                  |
+| `results[].evidence`            | array         | 已核验证据，每项包含下表字段                                                                               |
+| `results[].guideline_ids`       | string[]      | 仅用药接口返回，模型实际引用且通过归属校验的资料编号                                                                   |
+| `results[].guidelines`          | array         | 仅用药接口返回，后端回填的完整资料，含 `guideline_id`、`name`、`source`、`version`、`entry`                         |
+| `results[].retrieved_guidelines` | array | 仅用药接口返回，每条医嘱召回的全部完整资料。结合 `guideline_ids` 区分已引用和候选未引用 |
+| `issues`                        | array         | 处理与核验提示，含 `code`，可附 `target_id`、`reference`、`guideline_id`、`evidence_id`。HTTP 200 时仍应检查此字段   |
+|                                 |               |                                                                                              |
+
+| results[].evidence`单条证据字段 | 类型            | 说明                                                                |
+| ------------------------- | ------------- | ----------------------------------------------------------------- |
+| `document_id`             | string        | 后端根据模型引用的短编号回填原始文书 ID                                             |
+| `path`                    | string        | 后端回填原始 JSON Pointer，如 `/content/检验结果/0/结果`                        |
+| `quote`                   | string        | 模型引用的原文，经后端与对应原始字段比对                                              |
+| `relation`                | string        | 模型判断引文的作用。`supports` 提供支持依据，`contradicts` 提供明确反证，`context` 提供相关背景 |
+| `reason`                  | string 或 null | 模型用一句话解释该引文与对象的关系，无需解释时返回 `null`                                  |
+
+HTTP 422 表示请求结构校验失败。HTTP 200 时仍应检查 issues。没有相关对象时 results 为空，识别失败时 issues 会记录原因。
+
+## 界面导览
+
+在左侧选择质控类型、填写规则并选取文书。提交后在对应结果标签查看状态代码、理由和 AI 建议。点击对象行，在「证据明细」核对原文和字段路径。用药结果可展开已引用和候选药品资料。「核验提示」和「接口报文」用于排查处理异常。
+
 ## 开发测试页面
 
 先启动后端，再在另一终端执行以下命令。
