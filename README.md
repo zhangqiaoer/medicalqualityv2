@@ -15,6 +15,36 @@ BW-Med 专业医学合理性质控子系统。上游按规则选定临床文书�
 
 服务以规则和动态多文书为输入。两阶段模型调用共用请求级证据编号，由后端核验引文并还原原始路径。
 
+## 界面预览
+
+截图展示测试页的交互和证据追溯方式，字段以当前接口定义为准。
+
+### 页面总览
+
+![页面总览](docs/assets/overview.png)
+
+### 诊断质控
+
+![诊断质控](docs/assets/diagnosis.png)
+
+![诊断质控](docs/assets/request-editor.png)
+
+### 手术质控
+
+![手术质控](docs/assets/surgery.png)
+
+### 药品质控
+
+![药品质控](docs/assets/medication.png)
+
+![药品质控](docs/assets/medication-citations.png)
+
+![药品质控](docs/assets/medication-reference.png)
+
+### 证据明细
+
+![证据明细](docs/assets/evidence.png)
+
 ## 环境与启动
 
 Python 3.11+，在项目根目录执行。
@@ -59,6 +89,25 @@ MCP 默认通过 stdio 提供 `diagnosis_qc`、`surgery_qc` 与 `medication_qc`�
 | POST | /qc/medication | 逐条评价用药依据、用法和患者相关风险 |
 
 三个质控接口接收 application/json，质控类型由调用路径决定。启动后可在 /docs 查看交互式文档。
+
+### 接口处理流程
+
+```mermaid
+flowchart TD
+    A["HTTP 或 MCP：规则与结构化文书"] --> B["校验请求、排序、建立短证据编号"]
+    B --> C["阶段一：识别规则涉及的对象"]
+    C --> D["核验对象名称和来源"]
+    D --> E{"有可评价对象？"}
+    E -->|无| F["返回空 results 和处理提示"]
+    E -->|有| G{"用药质控？"}
+    G -->|是| H["精确药名优先；未命中时字符召回，再展开来源"]
+    H --> I["阶段二：分批评价，复用同一证据索引"]
+    G -->|否| I
+    I --> J["校验目标编号、引文和药品资料归属"]
+    J --> K["回填原文路径、组装 results 与 issues"]
+```
+
+两个阶段共享文书与证据编号。模型返回短编号和引文，后端校验后回填文书编号及 JSON Pointer。用药资料同时区分全部召回候选和通过归属校验的实际引用。
 
 ### 请求参数
 
@@ -126,6 +175,28 @@ uv run python -m scripts.evaluate_cases --case CASE_0001 --kind diagnosis \
 ```
 
 `--case` 可重复，默认从 `TestData/cases` 按病例读取全部文书。通过可重复的 `--document-id` 或 `--document-type` 选取文书子集，同时指定时取交集。合成工程样例可加 `--data-root tests/fixtures`。评测直接调用 HTTP/MCP 所共享的服务，接口传输层由自动化测试验证。结果目录 `outputs/<kind>-*/` 保存实际请求、收到的模型原始响应、耗时、Token、核验异常、最终报告和统计。目录及文件默认仅运行账户可读写。
+
+### 测试覆盖与复现
+
+| 检查项 | 验证点 |
+|---|---|
+| 请求与文书索引 | 唯一文书编号、时间排序、嵌套 JSON 和数组路径 |
+| 证据链 | 同名不同事件独立处理，跨文书引文回填，无效短编号及原文不匹配记录到 issues |
+| 用药资料 | 精确及相似召回，候选归属验证，完整资料回填 |
+| 异常处理 | 模型响应失败、重试和上下文超限 |
+| 接口一致性 | 同一请求经过 FastAPI 与 MCP 得到一致的结构 |
+
+```bash
+uv sync --locked
+uv run pytest -q
+
+# 配置模型后，用仓库自带的合成文书执行真实模型联测
+uv run python -m scripts.evaluate_cases --data-root tests/fixtures \
+  --case CASE_0001 --kind diagnosis --rule-id SYN-001 \
+  --rule '仅评价入院记录中的缺铁性贫血诊断依据'
+```
+
+评测目录中的单病例 JSON 包含实际模型请求、原始响应、处理提示及最终结果。summary.json 汇总耗时、Token 和引用核验情况。可将 kind 换为 surgery 或 medication，并填写对应规则。
 
 ## 已知限制
 
